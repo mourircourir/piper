@@ -379,7 +379,7 @@ void synthesize(std::vector<PhonemeId> &phonemeIds,
   // From export_onnx.py
   std::array<const char *, 4> inputNames = {"input", "input_lengths", "scales",
                                             "sid"};
-  std::array<const char *, 1> outputNames = {"output"};
+  std::array<const char *, 2> outputNames = {"output", "durations"};
 
   // Infer
   auto startTime = std::chrono::steady_clock::now();
@@ -388,7 +388,7 @@ void synthesize(std::vector<PhonemeId> &phonemeIds,
       inputTensors.size(), outputNames.data(), outputNames.size());
   auto endTime = std::chrono::steady_clock::now();
 
-  if ((outputTensors.size() != 1) || (!outputTensors.front().IsTensor())) {
+  if ((outputTensors.size() != 2) || (!outputTensors.front().IsTensor())) {
     throw std::runtime_error("Invalid output tensors");
   }
   auto inferDuration = std::chrono::duration<double>(endTime - startTime);
@@ -398,6 +398,17 @@ void synthesize(std::vector<PhonemeId> &phonemeIds,
   auto audioShape =
       outputTensors.front().GetTensorTypeAndShapeInfo().GetShape();
   int64_t audioCount = audioShape[audioShape.size() - 1];
+
+  PhraseTiming phraseTiming; // extract phrase timing from durations
+  {
+    const int64_t *dur = outputTensors[1].GetTensorData<int64_t>();
+    auto durShape = outputTensors[1].GetTensorTypeAndShapeInfo().GetShape();
+    int64_t durCount = durShape[durShape.size() - 1];
+    phraseTiming.frameDurations.assign(dur, dur + durCount);
+    phraseTiming.audioSamples = audioCount;
+    phraseTiming.trailingSilenceSamples = 0;
+  }
+  result.phraseTimings.push_back(std::move(phraseTiming));
 
   result.audioSeconds = (double)audioCount / (double)synthesisConfig.sampleRate;
   result.realTimeFactor = 0.0;
@@ -570,6 +581,13 @@ void textToAudio(PiperConfig &config, Voice &voice, std::string text,
       synthesize(phonemeIds, voice.synthesisConfig, voice.session, audioBuffer,
                  phraseResults[phraseIdx]);
 
+      if (!phraseResults[phraseIdx].phraseTimings.empty()) { // carry phrase timings with silence
+        phraseResults[phraseIdx].phraseTimings.back().trailingSilenceSamples =
+            phraseSilenceSamples[phraseIdx];
+        result.phraseTimings.push_back(
+            phraseResults[phraseIdx].phraseTimings.back());
+      }
+
       // Add end of phrase silence
       for (std::size_t i = 0; i < phraseSilenceSamples[phraseIdx]; i++) {
         audioBuffer.push_back(0);
@@ -585,6 +603,10 @@ void textToAudio(PiperConfig &config, Voice &voice, std::string text,
     if (sentenceSilenceSamples > 0) {
       for (std::size_t i = 0; i < sentenceSilenceSamples; i++) {
         audioBuffer.push_back(0);
+      }
+      if (!result.phraseTimings.empty()) { // accumulate sentence silence in timings
+        result.phraseTimings.back().trailingSilenceSamples +=
+            sentenceSilenceSamples;
       }
     }
 

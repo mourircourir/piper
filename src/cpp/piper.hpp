@@ -84,10 +84,17 @@ struct ModelSession {
   ModelSession() : onnx(nullptr){};
 };
 
+struct PhraseTiming {
+  std::vector<int64_t> frameDurations; // per-frame duration from attention
+  int64_t audioSamples; // total audio samples in this phrase
+  std::size_t trailingSilenceSamples; // silence after this phrase
+};
+
 struct SynthesisResult {
   double inferSeconds;
   double audioSeconds;
   double realTimeFactor;
+  std::vector<PhraseTiming> phraseTimings;
 };
 
 struct Voice {
